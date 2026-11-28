@@ -194,7 +194,7 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     // Blit swapchain image to ping-pong and transition to COLOR_ATTACHMENT
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     m_pingPongA->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    swapchainImage->blit_to(m_commandBuffer, m_pingPongA->image());
+    swapchainImage->blit(m_commandBuffer, *m_pingPongA);
     m_pingPongA->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
     // Clear our dummy depth image and transition to SHADER_READ_ONLY
@@ -259,7 +259,7 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     // Blit the final image back to swapchain and transition to PRESENT_SRC
     readImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    readImage->blit_to(m_commandBuffer, swapchainImage->image());
+    readImage->blit(m_commandBuffer, *swapchainImage);
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
     // End and submit

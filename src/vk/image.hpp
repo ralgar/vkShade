@@ -31,11 +31,8 @@ namespace vkShade
 
         ~VulkanImage() override;
 
-        // Blit FROM another image INTO this image (assumes same size, mip 0)
-        void blit_from(VkCommandBuffer cmd, VkImage source);
-
-        // Blit FROM this image INTO another image (assumes same size, mip 0)
-        void blit_to(VkCommandBuffer cmd, VkImage destination);
+        // Blit mip 0 of this image into mip 0 of destination, scaling if the sizes differ.
+        void blit(VkCommandBuffer cmd, VulkanImage& destination);
 
         // Regenerate all levels below mip 0
         void generate_mipmaps(VkCommandBuffer cmd);
@@ -68,9 +65,6 @@ namespace vkShade
 
         // Filter for mip generation, empty if this image has no mips or can't blit them.
         std::optional<VkFilter> m_mipFilter;
-
-        // The actual blit implementation
-        void blit(VkCommandBuffer cmd, VkImage src, VkImage dest);
 
         void clear_to_zero();
         void create_image();
