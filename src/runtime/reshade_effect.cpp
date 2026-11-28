@@ -64,9 +64,13 @@ vkShade::ReshadeEffect::~ReshadeEffect()
     m_device.dispatch.DestroyDescriptorPool(m_device.handle, m_descriptorPool, nullptr);
 }
 
-void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage)
+void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd,
+                                   VulkanImage&    backBuffer,
+                                   VulkanImage&    colorCopy,
+                                   VulkanImage&    depthBuffer)
 {
-    auto& technique = m_module->techniques[0];
+    // COLOR and DEPTH always point at the same images. Only colorCopy's contents change.
+    this->bind_input(colorCopy, depthBuffer);
 
     // Clear the stencil buffer if we have one.
     if (m_stencilBuffer)
@@ -80,9 +84,26 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearValue, 1, &range);
     }
 
+    auto& technique = m_module->techniques[0];
+
+    // A pass can't sample the image it renders to, so COLOR reads from colorCopy.
+    // It's refreshed whenever the back buffer has changed, and starts out stale
+    // so the first pass sees the incoming frame.
+    bool colorCopyStale = true;
+
     // Iterate and apply effect passes
     for (auto&& [pass, passInfo] : std::views::zip(m_passes, technique.passes))
     {
+        // Snapshot the back buffer, if it changed since the last copy.
+        if (colorCopyStale)
+        {
+            backBuffer.transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            colorCopy.transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            backBuffer.blit(cmd, colorCopy);
+            colorCopy.transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            colorCopyStale = false;
+        }
+
         // Transition the textures this pass samples
         for (const auto& binding : passInfo.texture_bindings)
         {
@@ -96,8 +117,8 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
         const VkClearValue* clear = passInfo.clear_render_targets ? &clearValue : nullptr;
 
         VkExtent2D attachmentExtent {
-            .width = outputImage.extent().width,
-            .height = outputImage.extent().height,
+            .width = backBuffer.extent().width,
+            .height = backBuffer.extent().height,
         };
         std::vector<VkRenderingAttachmentInfo> colorAttachments;
         for (const auto& name : passInfo.render_target_names)
@@ -119,8 +140,8 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
 
         if (colorAttachments.empty())
         {
-            outputImage.transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachments.push_back(vkinit::rendering_attachment_info(outputImage.base_mip_view(),
+            backBuffer.transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            colorAttachments.push_back(vkinit::rendering_attachment_info(backBuffer.base_mip_view(),
                                                                          clear,
                                                                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
@@ -188,6 +209,10 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
         m_device.dispatch.CmdDraw(cmd, passInfo.num_vertices, 1, 0, 0);
 
         m_device.dispatch.CmdEndRendering(cmd);
+
+        // A pass with no render targets wrote to the back buffer, so colorCopy is out of date.
+        if (passInfo.render_target_names[0].empty())
+            colorCopyStale = true;
 
         // Regenerate the mip chains of the textures this pass wrote
         if (passInfo.generate_mipmaps)

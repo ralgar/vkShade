@@ -43,8 +43,8 @@ vkShade::Runtime::Runtime(VulkanDevice& device, VkSwapchainKHR swapchain, VkSwap
 	drawImageUsages |= VK_IMAGE_USAGE_SAMPLED_BIT;
 	drawImageUsages |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
-    m_pingPongA = std::shared_ptr<VulkanImage>(new VulkanImage(m_device, m_extent, m_format, drawImageUsages));
-    m_pingPongB = std::shared_ptr<VulkanImage>(new VulkanImage(m_device, m_extent, m_format, drawImageUsages));
+    m_backBuffer = std::shared_ptr<VulkanImage>(new VulkanImage(m_device, m_extent, m_format, drawImageUsages));
+    m_colorCopy = std::shared_ptr<VulkanImage>(new VulkanImage(m_device, m_extent, m_format, drawImageUsages));
 
     // Create a dummy depth image.
 	VkImageUsageFlags depthImageUsages {};
@@ -191,13 +191,13 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     };
     VK_CHECK(m_device.dispatch.BeginCommandBuffer(m_commandBuffer, &beginInfo));
 
-    // Blit swapchain image to ping-pong and transition to COLOR_ATTACHMENT
+    // Blit the application's swapchain image into our back buffer and prepare it for rendering.
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    m_pingPongA->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    swapchainImage->blit(m_commandBuffer, *m_pingPongA);
-    m_pingPongA->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    m_backBuffer->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    swapchainImage->blit(m_commandBuffer, *m_backBuffer);
+    m_backBuffer->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    // Clear our dummy depth image and transition to SHADER_READ_ONLY
+    // Clear our dummy depth image and prepare it for sampling.
     m_depthDummy->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue clearValue = { .float32 = { 1.0f, 0.0f, 0.0f, 0.0f } };
     VkImageSubresourceRange range = vkinit::image_subresource_range(VK_IMAGE_ASPECT_COLOR_BIT);
@@ -209,9 +209,6 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     auto& internalCfg = vkShade::Locator<vkShade::ConfigManager>::get().internal();
     const bool effectsEnabled = internalCfg.get<bool>("__INTERNAL__", "EffectsEnabled").value_or(true);
 
-    VulkanImage* readImage = m_pingPongA.get();
-    VulkanImage* writeImage = m_pingPongB.get();
-
     if (effectsEnabled)
     {
         for (auto effect : m_effects)
@@ -222,28 +219,17 @@ void vkShade::Runtime::render(uint32_t imageIndex)
             // Update the effect uniforms
             effect->update(reshadeFrameState);
 
-            // Barrier: Ensure read image is ready to sample
-            readImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-            // Bind the color and depth images
-            effect->bind_input(*readImage, *m_depthDummy);
-
             // Apply effect
-            effect->apply(m_commandBuffer, *writeImage);
-
-            // Swap ping-pong images for next pass
-            std::swap(readImage, writeImage);
+            effect->apply(m_commandBuffer, *m_backBuffer, *m_colorCopy, *m_depthDummy);
         }
     }
 
-    VulkanImage* finalImage = readImage;
+    // Prepare the back buffer for rendering one last time (ImGui renders on top of it).
+    m_backBuffer->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    // Barrier: Ensure final image is ready to sample
-    finalImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
-    // Begin dynamic rendering using our final image
+    // Begin dynamic rendering using our back buffer
     std::array<VkRenderingAttachmentInfo, 1> colorAttachments = {
-        vkinit::rendering_attachment_info(finalImage->base_mip_view(), nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+        vkinit::rendering_attachment_info(m_backBuffer->base_mip_view(), nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
     };
 
     VkRenderingInfo renderingInfo = vkinit::rendering_info(m_extent, colorAttachments, nullptr);
@@ -256,10 +242,10 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     // End dynamic rendering for ImGui
     m_device.dispatch.CmdEndRendering(m_commandBuffer);
 
-    // Blit the final image back to swapchain and transition to PRESENT_SRC
-    readImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    // Blit the back buffer into the swapchain image and prepare it for presentation.
+    m_backBuffer->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    readImage->blit(m_commandBuffer, *swapchainImage);
+    m_backBuffer->blit(m_commandBuffer, *swapchainImage);
     swapchainImage->transition_layout(m_commandBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
     // End and submit
