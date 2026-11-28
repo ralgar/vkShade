@@ -198,7 +198,7 @@ vkShade::VulkanImage::VulkanImage(VulkanDevice& device, VkImage image, VkExtent2
     m_extent.width  = size.width;
     m_extent.height = size.height;
     m_extent.depth  = 1;
-    m_format = format;
+    m_linearFormat = m_srgbFormat = m_format = format;
     m_owning = false;  // IMPORTANT! We don't own the image here.
 
     if (m_format == VK_FORMAT_D32_SFLOAT)
@@ -214,11 +214,8 @@ vkShade::VulkanImage::~VulkanImage()
 {
     Logger::trace("Destroying VulkanImage");
 
-    if (m_allMipsView != VK_NULL_HANDLE)
-        m_device.dispatch.DestroyImageView(m_device.handle, m_allMipsView, nullptr);
-
-    if (m_baseMipView != VK_NULL_HANDLE)
-        m_device.dispatch.DestroyImageView(m_device.handle, m_baseMipView, nullptr);
+    for (VkImageView view : { m_allMipsViews[0], m_allMipsViews[1], m_baseMipViews[0], m_baseMipViews[1] })
+        m_device.dispatch.DestroyImageView(m_device.handle, view, nullptr);
 
     if (m_owning && m_image != VK_NULL_HANDLE && m_allocation != VK_NULL_HANDLE)
         vmaDestroyImage(m_device.allocator, m_image, m_allocation);
@@ -226,6 +223,27 @@ vkShade::VulkanImage::~VulkanImage()
 
 void vkShade::VulkanImage::create_image()
 {
+    // Formats for the two view encodings. sRGB formats don't support storage usage.
+    m_linearFormat = m_srgbFormat = m_format;
+    if (!(m_usageFlags & VK_IMAGE_USAGE_STORAGE_BIT))
+    {
+        switch (m_format)
+        {
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+                m_linearFormat = VK_FORMAT_R8G8B8A8_UNORM;
+                m_srgbFormat  = VK_FORMAT_R8G8B8A8_SRGB;
+                break;
+            case VK_FORMAT_B8G8R8A8_UNORM:
+            case VK_FORMAT_B8G8R8A8_SRGB:
+                m_linearFormat = VK_FORMAT_B8G8R8A8_UNORM;
+                m_srgbFormat  = VK_FORMAT_B8G8R8A8_SRGB;
+                break;
+            default:
+                break;
+        }
+    }
+
     // Pick the mip generation filter up front, since format support depends on the GPU.
     // Not every format can be blitted, or filtered linearly (integer formats never can).
     if (m_mipLevels > 1)
@@ -253,6 +271,7 @@ void vkShade::VulkanImage::create_image()
     VkImageCreateInfo imgInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext = nullptr,
+        .flags = m_linearFormat != m_srgbFormat ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u,
         .imageType = VK_IMAGE_TYPE_2D,
         .format = m_format,
         .extent = VkExtent3D {m_extent.width, m_extent.height, 1},
@@ -297,12 +316,21 @@ void vkShade::VulkanImage::create_image_view()
         },
     };
 
-    // Create a view containing the entire mip chain, for sampling purposes.
-	VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_allMipsView));
+    // Each image gets four views: All mips (for sampling), and base mip only (for
+    //  attachments), in both encodings. The arrays are indexed by srgb (0 = linear/UNORM).
+    // Without an sRGB pair, both encodings use the native format.
+    for (bool srgb : { false, true })
+    {
+        viewInfo.format = srgb ? m_srgbFormat : m_linearFormat;
 
-    // Create a view containing only mip 0, for use as a render target.
-    viewInfo.subresourceRange.levelCount = 1;
-    VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_baseMipView));
+        // Create a view containing the entire mip chain, for sampling.
+        viewInfo.subresourceRange.levelCount = m_mipLevels;
+        VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_allMipsViews[srgb]));
+
+        // Create a view containing only mip 0, for render targets.
+        viewInfo.subresourceRange.levelCount = 1;
+        VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_baseMipViews[srgb]));
+    }
 }
 
 void vkShade::VulkanImage::blit(VkCommandBuffer cmd, VulkanImage& destination)

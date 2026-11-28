@@ -142,6 +142,8 @@ void vkShade::Runtime::on_effects_changed(const std::string& key, std::vector<st
                             SwapchainInfo swapchainInfo = {
                                 .extent = m_extent,
                                 .format = m_format,
+                                .linearFormat = m_backBuffer->view_format(false),
+                                .srgbFormat = m_backBuffer->view_format(true),
                                 .colorSpace = m_colorSpace,
                             };
                             m_effects.push_back(std::make_shared<ReshadeEffect>(m_device, swapchainInfo, entry.path()));
@@ -229,7 +231,8 @@ void vkShade::Runtime::render(uint32_t imageIndex)
 
     // Begin dynamic rendering using our back buffer
     std::array<VkRenderingAttachmentInfo, 1> colorAttachments = {
-        vkinit::rendering_attachment_info(m_backBuffer->base_mip_view(), nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+        vkinit::rendering_attachment_info(m_backBuffer->base_mip_view(m_backBuffer->is_srgb()),
+                                          nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
     };
 
     VkRenderingInfo renderingInfo = vkinit::rendering_info(m_extent, colorAttachments, nullptr);

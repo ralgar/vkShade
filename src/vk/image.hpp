@@ -42,10 +42,17 @@ namespace vkShade
 
         // Getters for handles
         const VkImage& image() const { return m_image; }
-        const VkImageView& all_mips_view() const { return m_allMipsView; }
-        const VkImageView& base_mip_view() const { return m_baseMipView; }
-        const VkFormat format() const { return m_format; }
+        const VkFormat format() const { return m_format; }  // Image's native format
+        const VkFormat view_format(bool srgb) const { return srgb ? m_srgbFormat : m_linearFormat; }
         const VkExtent3D extent() const { return m_extent; }
+
+        // Effects choose the encoding per sampler (SRGBTexture) and per pass (SRGBWriteEnable).
+        // Images without an sRGB pair return native format views for both.
+        const VkImageView& all_mips_view(bool srgb) const { return m_allMipsViews[srgb]; }  // For sampling
+        const VkImageView& base_mip_view(bool srgb) const { return m_baseMipViews[srgb]; }  // For attachments
+
+        // For vkShade's own rendering only. Effect code must use the effect's sRGB flags.
+        bool is_srgb() const { return m_format != m_linearFormat; }  // Is the native format sRGB?
 
     private:
         // Delegation target, so the destructor runs if a delegating constructor throws.
@@ -54,14 +61,20 @@ namespace vkShade
         bool               m_owning = true;
         VkExtent3D         m_extent {0, 0, 0};
         VkImage            m_image = VK_NULL_HANDLE;
-        VkImageView        m_allMipsView = VK_NULL_HANDLE;
-        VkImageView        m_baseMipView = VK_NULL_HANDLE;
         VkImageUsageFlags  m_usageFlags = 0;
         VkImageAspectFlags m_aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
         VmaAllocation      m_allocation = VK_NULL_HANDLE;
-        VkFormat           m_format = VK_FORMAT_UNDEFINED;
         VkImageLayout      m_currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         uint32_t           m_mipLevels = 1;
+
+        // m_format is the image's native format, and always matches one of the other two.
+        // All three are equal if there's no sRGB pair.
+        VkFormat m_format = VK_FORMAT_UNDEFINED;
+        VkFormat m_linearFormat = VK_FORMAT_UNDEFINED;
+        VkFormat m_srgbFormat = VK_FORMAT_UNDEFINED;
+
+        std::array<VkImageView, 2> m_allMipsViews {};
+        std::array<VkImageView, 2> m_baseMipViews {};
 
         // Filter for mip generation, empty if this image has no mips or can't blit them.
         std::optional<VkFilter> m_mipFilter;

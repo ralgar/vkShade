@@ -133,17 +133,19 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd,
                 attachmentExtent.height = renderTarget->extent().height;
             }
             renderTarget->transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachments.push_back(vkinit::rendering_attachment_info(renderTarget->base_mip_view(),
-                                                                         clear,
-                                                                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+            colorAttachments.push_back(vkinit::rendering_attachment_info(
+                renderTarget->base_mip_view(passInfo.srgb_write_enable),
+                clear,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
 
         if (colorAttachments.empty())
         {
             backBuffer.transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachments.push_back(vkinit::rendering_attachment_info(backBuffer.base_mip_view(),
-                                                                         clear,
-                                                                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+            colorAttachments.push_back(vkinit::rendering_attachment_info(
+                backBuffer.base_mip_view(passInfo.srgb_write_enable),
+                clear,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
 
         VkExtent2D passExtent {
@@ -162,7 +164,7 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd,
             m_stencilBuffer->transition_layout(cmd, VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL);
 
             stencilAttachmentInfo = vkinit::rendering_attachment_info(
-                m_stencilBuffer->base_mip_view(),
+                m_stencilBuffer->base_mip_view(false),
                 nullptr,
                 VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL);
 
@@ -245,9 +247,9 @@ void vkShade::ReshadeEffect::bind_input(VulkanImage& colorImage, VulkanImage& de
 
             VkImageView imageView;
             if (texIt->semantic == "COLOR")
-                imageView = colorImage.all_mips_view();
+                imageView = colorImage.all_mips_view(binding.srgb);
             else if (texIt->semantic == "DEPTH")
-                imageView = depthImage.all_mips_view();
+                imageView = depthImage.all_mips_view(binding.srgb);
             else
                 continue;  // Skip other textures (we only bind COLOR and DEPTH here)
 
@@ -653,8 +655,7 @@ void vkShade::ReshadeEffect::reflect_descriptors()
             auto& texture = m_textures.at(samplerInfo.texture_name);
             imageInfos.push_back({
                 .sampler = sampler->handle(),
-                //.imageView = binding.srgb ? texture->srgbView() : texture->linearView(),  // TODO: linear/srgb views
-                .imageView = texture->all_mips_view(),
+                .imageView = texture->all_mips_view(binding.srgb),
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             });
 
@@ -730,11 +731,12 @@ void vkShade::ReshadeEffect::reflect_pipeline()
 
             auto it = m_textures.find(name);
             if (it != m_textures.end())
-                colorFormats.push_back(it->second->format());
+                colorFormats.push_back(it->second->view_format(passInfo.srgb_write_enable));
         }
 
         if (colorFormats.empty())
-            colorFormats.push_back(m_swapchainInfo.format);
+            colorFormats.push_back(passInfo.srgb_write_enable ? m_swapchainInfo.srgbFormat
+                                                              : m_swapchainInfo.linearFormat);
 
         // Create pipeline layout
         std::array<VkDescriptorSetLayout, 2> layouts = { m_uniformSetLayout, pass.imageSetLayout };
