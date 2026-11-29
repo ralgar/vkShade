@@ -8,6 +8,8 @@ namespace vkShade
     {
         VkExtent2D      extent;
         VkFormat        format;
+        VkFormat        linearFormat;
+        VkFormat        srgbFormat;
         VkColorSpaceKHR colorSpace;
     };
 } // namespace vkShade

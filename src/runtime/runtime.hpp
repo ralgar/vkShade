@@ -60,9 +60,12 @@ namespace vkShade
         VkFence m_fence {VK_NULL_HANDLE};
         VkCommandPool m_commandPool {VK_NULL_HANDLE};
         VkCommandBuffer m_commandBuffer {VK_NULL_HANDLE};
+
+        // Effects render into the back buffer, and sample COLOR from a copy of it.
+        std::shared_ptr<VulkanImage> m_backBuffer;
+        std::shared_ptr<VulkanImage> m_colorCopy;
+
         std::vector<std::shared_ptr<ReshadeEffect>> m_effects;
-        std::shared_ptr<VulkanImage> m_pingPongA;
-        std::shared_ptr<VulkanImage> m_pingPongB;
 
         // ReShade runtime uniform state
         Clock::time_point m_start = Clock::now();

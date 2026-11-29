@@ -38,8 +38,7 @@ namespace vkShade
         ReshadeEffect(VulkanDevice& device, SwapchainInfo swapchainInfo, std::filesystem::path effectPath);
         ~ReshadeEffect() override;
 
-        void apply(VkCommandBuffer cmd, VulkanImage& outputImage);
-        void bind_input(VulkanImage& colorImage, VulkanImage& depthImage);
+        void apply(VkCommandBuffer cmd, VulkanImage& backBuffer, VulkanImage& colorCopy, VulkanImage& depthBuffer);
         void update(const ReshadeFrameState& frame);
 
         std::string name() { return m_fileName; }
@@ -74,6 +73,8 @@ namespace vkShade
         std::unique_ptr<VulkanImage> m_stencilBuffer;
 
         std::vector<Pass> m_passes;
+
+        void bind_input(VulkanImage& colorImage, VulkanImage& depthImage);
 
         bool compile(std::filesystem::path filePath);
 
@@ -136,6 +137,7 @@ namespace vkShade
         static Uniform::BaseType   convert_uniform_type(reshadefx::type type);
         static Uniform::UiType     convert_uniform_ui_type(const std::string& type);
 
+        static uint32_t convert_color_format(VkFormat format);
         static uint32_t convert_color_space(VkColorSpaceKHR colorSpace);
         static uint32_t format_bit_depth(VkFormat format);
     };

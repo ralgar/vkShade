@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+#include <optional>
 #include <string>
 
 #include <vk_mem_alloc.h>
@@ -29,36 +31,59 @@ namespace vkShade
 
         ~VulkanImage() override;
 
-        // Blit FROM another image INTO this image (assumes same size, mip 0)
-        void blit_from(VkCommandBuffer cmd, VkImage source);
+        // Blit mip 0 of this image into mip 0 of destination, scaling if the sizes differ.
+        void blit(VkCommandBuffer cmd, VulkanImage& destination);
 
-        // Blit FROM this image INTO another image (assumes same size, mip 0)
-        void blit_to(VkCommandBuffer cmd, VkImage destination);
+        // Regenerate all levels below mip 0
+        void generate_mipmaps(VkCommandBuffer cmd);
 
         // Transition the image from its current layout into a new layout
         void transition_layout(VkCommandBuffer cmd, VkImageLayout newLayout);
 
         // Getters for handles
         const VkImage& image() const { return m_image; }
-        const VkImageView& image_view() const { return m_imageView; }
-        const VkFormat format() const { return m_format; }
+        const VkFormat format() const { return m_format; }  // Image's native format
+        const VkFormat view_format(bool srgb) const { return srgb ? m_srgbFormat : m_linearFormat; }
         const VkExtent3D extent() const { return m_extent; }
 
+        // Effects choose the encoding per sampler (SRGBTexture) and per pass (SRGBWriteEnable).
+        // Images without an sRGB pair return native format views for both.
+        const VkImageView& all_mips_view(bool srgb) const { return m_allMipsViews[srgb]; }  // For sampling
+        const VkImageView& base_mip_view(bool srgb) const { return m_baseMipViews[srgb]; }  // For attachments
+
+        // For vkShade's own rendering only. Effect code must use the effect's sRGB flags.
+        bool is_srgb() const { return m_format != m_linearFormat; }  // Is the native format sRGB?
+
     private:
-        bool              m_owning = true;
-        VkExtent3D        m_extent {0, 0, 0};
-        VkImage           m_image = VK_NULL_HANDLE;
-        VkImageView       m_imageView = VK_NULL_HANDLE;
-        VkImageUsageFlags m_usageFlags = 0;
-        VmaAllocation     m_allocation = VK_NULL_HANDLE;
-        VkFormat          m_format = VK_FORMAT_UNDEFINED;
-        VkImageLayout     m_currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        // Delegation target, so the destructor runs if a delegating constructor throws.
+        explicit VulkanImage(VulkanDevice& device) : VulkanObject(device) {}
 
-        // The actual blit implementation
-        void blit(VkCommandBuffer cmd, VkImage src, VkImage dest);
+        bool               m_owning = true;
+        VkExtent3D         m_extent {0, 0, 0};
+        VkImage            m_image = VK_NULL_HANDLE;
+        VkImageUsageFlags  m_usageFlags = 0;
+        VkImageAspectFlags m_aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+        VmaAllocation      m_allocation = VK_NULL_HANDLE;
+        VkImageLayout      m_currentLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        uint32_t           m_mipLevels = 1;
 
+        // m_format is the image's native format, and always matches one of the other two.
+        // All three are equal if there's no sRGB pair.
+        VkFormat m_format = VK_FORMAT_UNDEFINED;
+        VkFormat m_linearFormat = VK_FORMAT_UNDEFINED;
+        VkFormat m_srgbFormat = VK_FORMAT_UNDEFINED;
+
+        std::array<VkImageView, 2> m_allMipsViews {};
+        std::array<VkImageView, 2> m_baseMipViews {};
+
+        // Filter for mip generation, empty if this image has no mips or can't blit them.
+        std::optional<VkFilter> m_mipFilter;
+
+        void clear_to_zero();
         void create_image();
         void create_image_view();
+
+        void immediate_submit(const std::function<void(VkCommandBuffer cmd)>& function);
 
         void load_from_file(const std::string& filePath);
 

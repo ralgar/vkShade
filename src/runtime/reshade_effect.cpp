@@ -64,9 +64,13 @@ vkShade::ReshadeEffect::~ReshadeEffect()
     m_device.dispatch.DestroyDescriptorPool(m_device.handle, m_descriptorPool, nullptr);
 }
 
-void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage)
+void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd,
+                                   VulkanImage&    backBuffer,
+                                   VulkanImage&    colorCopy,
+                                   VulkanImage&    depthBuffer)
 {
-    auto& technique = m_module->techniques[0];
+    // COLOR and DEPTH always point at the same images. Only colorCopy's contents change.
+    this->bind_input(colorCopy, depthBuffer);
 
     // Clear the stencil buffer if we have one.
     if (m_stencilBuffer)
@@ -80,17 +84,41 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearValue, 1, &range);
     }
 
+    auto& technique = m_module->techniques[0];
+
+    // A pass can't sample the image it renders to, so COLOR reads from colorCopy.
+    // It's refreshed whenever the back buffer has changed, and starts out stale
+    // so the first pass sees the incoming frame.
+    bool colorCopyStale = true;
+
     // Iterate and apply effect passes
     for (auto&& [pass, passInfo] : std::views::zip(m_passes, technique.passes))
     {
-        bool isFinalPass = (&passInfo == &technique.passes.back());
+        // Snapshot the back buffer, if it changed since the last copy.
+        if (colorCopyStale)
+        {
+            backBuffer.transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            colorCopy.transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            backBuffer.blit(cmd, colorCopy);
+            colorCopy.transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            colorCopyStale = false;
+        }
+
+        // Transition the textures this pass samples
+        for (const auto& binding : passInfo.texture_bindings)
+        {
+            const auto& name = m_module->samplers.at(binding.index).texture_name;
+
+            if (auto it = m_textures.find(name); it != m_textures.end())
+                it->second->transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
 
         const VkClearValue clearValue = { .color = { .float32 = { 0.0f, 0.0f, 0.0f, 0.0f } } };
         const VkClearValue* clear = passInfo.clear_render_targets ? &clearValue : nullptr;
 
         VkExtent2D attachmentExtent {
-            .width = outputImage.extent().width,
-            .height = outputImage.extent().height,
+            .width = backBuffer.extent().width,
+            .height = backBuffer.extent().height,
         };
         std::vector<VkRenderingAttachmentInfo> colorAttachments;
         for (const auto& name : passInfo.render_target_names)
@@ -105,17 +133,19 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
                 attachmentExtent.height = renderTarget->extent().height;
             }
             renderTarget->transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachments.push_back(vkinit::rendering_attachment_info(renderTarget->image_view(),
-                                                                         clear,
-                                                                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+            colorAttachments.push_back(vkinit::rendering_attachment_info(
+                renderTarget->base_mip_view(passInfo.srgb_write_enable),
+                clear,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
 
         if (colorAttachments.empty())
         {
-            outputImage.transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachments.push_back(vkinit::rendering_attachment_info(outputImage.image_view(),
-                                                                         clear,
-                                                                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+            backBuffer.transition_layout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            colorAttachments.push_back(vkinit::rendering_attachment_info(
+                backBuffer.base_mip_view(passInfo.srgb_write_enable),
+                clear,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
 
         VkExtent2D passExtent {
@@ -134,7 +164,7 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
             m_stencilBuffer->transition_layout(cmd, VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL);
 
             stencilAttachmentInfo = vkinit::rendering_attachment_info(
-                m_stencilBuffer->image_view(),
+                m_stencilBuffer->base_mip_view(false),
                 nullptr,
                 VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL);
 
@@ -182,16 +212,19 @@ void vkShade::ReshadeEffect::apply(VkCommandBuffer cmd, VulkanImage& outputImage
 
         m_device.dispatch.CmdEndRendering(cmd);
 
-        // Transition intermediate render targets to SHADER_READ_ONLY_OPTIMAL for next pass
-        if (!isFinalPass)
+        // A pass with no render targets wrote to the back buffer, so colorCopy is out of date.
+        if (passInfo.render_target_names[0].empty())
+            colorCopyStale = true;
+
+        // Regenerate the mip chains of the textures this pass wrote
+        if (passInfo.generate_mipmaps)
         {
             for (const auto& name : passInfo.render_target_names)
             {
                 if (name.empty())
                     break;
 
-                auto* renderTarget = m_textures.at(name).get();
-                renderTarget->transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_textures.at(name)->generate_mipmaps(cmd);
             }
         }
     }
@@ -214,9 +247,9 @@ void vkShade::ReshadeEffect::bind_input(VulkanImage& colorImage, VulkanImage& de
 
             VkImageView imageView;
             if (texIt->semantic == "COLOR")
-                imageView = colorImage.image_view();
+                imageView = colorImage.all_mips_view(binding.srgb);
             else if (texIt->semantic == "DEPTH")
-                imageView = depthImage.image_view();
+                imageView = depthImage.all_mips_view(binding.srgb);
             else
                 continue;  // Skip other textures (we only bind COLOR and DEPTH here)
 
@@ -258,6 +291,7 @@ bool vkShade::ReshadeEffect::compile(std::filesystem::path filePath)
 	pp.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
     pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", std::to_string(format_bit_depth(m_swapchainInfo.format)));
     pp.add_macro_definition("BUFFER_COLOR_SPACE", std::to_string(convert_color_space(m_swapchainInfo.colorSpace)));
+    pp.add_macro_definition("BUFFER_COLOR_FORMAT", std::to_string(convert_color_format(m_swapchainInfo.format)));
 
     // Add include paths
     auto& config = vkShade::Locator<vkShade::ConfigManager>::get().app();
@@ -428,6 +462,37 @@ vkShade::Uniform::BaseType vkShade::ReshadeEffect::convert_uniform_type(reshadef
     if (type.base == T::t_bool)     return Uniform::BaseType::Bool;
 
     throw std::invalid_argument("Unsupported uniform type");;
+}
+
+uint32_t vkShade::ReshadeEffect::convert_color_format(VkFormat format)
+{
+    // BUFFER_COLOR_FORMAT takes ReShade's api::format values, not VkFormat.
+    // ReShade reports sRGB formats as their linear (UNORM) equivalent.
+    switch (format)
+    {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+            return 28;  // r8g8b8a8_unorm
+
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB:
+            return 87;  // b8g8r8a8_unorm
+
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+            return 24;  // r10g10b10a2_unorm
+
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+            return 0x42475331;  // b10g10r10a2_unorm
+
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+            return 10;  // r16g16b16a16_float
+
+        case VK_FORMAT_R16G16B16A16_UNORM:
+            return 11;  // r16g16b16a16_unorm
+
+        default:
+            return 0;  // Unknown
+    }
 }
 
 uint32_t vkShade::ReshadeEffect::convert_color_space(VkColorSpaceKHR colorSpace)
@@ -622,8 +687,7 @@ void vkShade::ReshadeEffect::reflect_descriptors()
             auto& texture = m_textures.at(samplerInfo.texture_name);
             imageInfos.push_back({
                 .sampler = sampler->handle(),
-                //.imageView = binding.srgb ? texture->srgbView() : texture->linearView(),  // TODO: linear/srgb views
-                .imageView = texture->image_view(),
+                .imageView = texture->all_mips_view(binding.srgb),
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             });
 
@@ -699,11 +763,12 @@ void vkShade::ReshadeEffect::reflect_pipeline()
 
             auto it = m_textures.find(name);
             if (it != m_textures.end())
-                colorFormats.push_back(it->second->format());
+                colorFormats.push_back(it->second->view_format(passInfo.srgb_write_enable));
         }
 
         if (colorFormats.empty())
-            colorFormats.push_back(m_swapchainInfo.format);
+            colorFormats.push_back(passInfo.srgb_write_enable ? m_swapchainInfo.srgbFormat
+                                                              : m_swapchainInfo.linearFormat);
 
         // Create pipeline layout
         std::array<VkDescriptorSetLayout, 2> layouts = { m_uniformSetLayout, pass.imageSetLayout };

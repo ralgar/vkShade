@@ -1,4 +1,7 @@
 #include "image.hpp"
+#include "hooks/hooks.hpp"
+
+#include <optional>
 
 #include <effect_module.hpp>
 #define STB_IMAGE_IMPLEMENTATION
@@ -15,7 +18,7 @@
 #include "macros.hpp"
 
 vkShade::VulkanImage::VulkanImage(VulkanDevice& device, const reshadefx::texture& info)
-    : VulkanObject(device)
+    : VulkanImage(device)
 {
     Logger::trace("Creating image from ReShade FX info");
 
@@ -36,59 +39,28 @@ vkShade::VulkanImage::VulkanImage(VulkanDevice& device, const reshadefx::texture
     if (info.storage_access)
         m_usageFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
 
+    if (m_format == VK_FORMAT_D32_SFLOAT)
+        m_aspectFlags = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (m_format == VK_FORMAT_S8_UINT)
+        m_aspectFlags = VK_IMAGE_ASPECT_STENCIL_BIT;
+
+    m_mipLevels = info.levels;
+    if (m_mipLevels > 1)
+        m_usageFlags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
     // If image has a source (file) annotation, load it.
     auto it = std::find_if(info.annotations.begin(), info.annotations.end(), [](const auto& a)
     {
         return a.name == "source";
     });
 
-    // If no explicit size is specified we need to extract it from the image file
-    if (it != info.annotations.end() && m_extent.width == 1 && m_extent.height == 1)
-    {
-        // Find the file and probe dimensions before creating the image
-        auto& config = vkShade::Locator<vkShade::ConfigManager>::get().app();
-        auto searchPaths = config.get<std::vector<std::string>>("ReShade", "TextureSearchPaths");
-        std::string fileName = it->value.string_data;
-
-        bool found = false;
-        for (auto& path : searchPaths.value_or(std::vector<std::string>{}))
-        {
-            for (const auto& entry : std::filesystem::directory_iterator(path))
-            {
-                // Do a case insensitive comparison since ReShade is a Windows app
-                auto a = entry.path().filename().string();
-                auto b = fileName;
-                std::transform(a.begin(), a.end(), a.begin(), ::tolower);
-                std::transform(b.begin(), b.end(), b.begin(), ::tolower);
-                if (a == b)
-                {
-                    int w, h, c;
-                    if (stbi_info(entry.path().c_str(), &w, &h, &c))
-                    {
-                        m_extent.width  = w;
-                        m_extent.height = h;
-                    }
-
-                    found = true;
-                    break;
-                }
-            }
-        }
-
-        if (!found)
-            throw std::runtime_error("Unable to find texture: " + fileName);
-    }
-
-    this->create_image();
-    this->create_image_view();
-
+    std::optional<std::filesystem::path> sourcePath;
     if (it != info.annotations.end())
     {
         auto& config = vkShade::Locator<vkShade::ConfigManager>::get().app();
         auto searchPaths = config.get<std::vector<std::string>>("ReShade", "TextureSearchPaths");
         std::string fileName = it->value.string_data;
 
-        bool found = false;
         for (auto& path : searchPaths.value_or(std::vector<std::string>{}))
         {
             for (const auto& entry : std::filesystem::directory_iterator(path))
@@ -100,21 +72,49 @@ vkShade::VulkanImage::VulkanImage(VulkanDevice& device, const reshadefx::texture
                 std::transform(b.begin(), b.end(), b.begin(), ::tolower);
                 if (a == b)
                 {
-                    this->load_from_file(entry.path());
-                    found = true;
+                    sourcePath = entry.path();
                     break;
                 }
             }
+
+            if (sourcePath)
+                break;  // First match wins
         }
 
-        if (!found)
+        if (!sourcePath)
             throw std::runtime_error("Unable to find texture: " + fileName);
+
+        // If no explicit size is specified, take it from the image file.
+        if (m_extent.width == 1 && m_extent.height == 1)
+        {
+            int w, h, c;
+            if (stbi_info(sourcePath->c_str(), &w, &h, &c))
+            {
+                m_extent.width = w;
+                m_extent.height = h;
+            }
+        }
+    }
+
+    this->create_image();
+    this->create_image_view();
+
+    if (sourcePath)
+    {
+        Logger::debug("Loading texture '{}' ({}x{}): '{}'",
+                      info.unique_name, m_extent.width, m_extent.height, sourcePath->string());
+        this->load_from_file(*sourcePath);
+    }
+    else
+    {
+        // ReShade expects new textures to be zeroed
+        this->clear_to_zero();
     }
 }
 
 void vkShade::VulkanImage::load_from_file(const std::string& filePath)
 {
-    Logger::trace("Creating image from file: {}", filePath);
+    Logger::trace("Loading image from file: {}", filePath);
 
     int32_t channels;
     stbir_pixel_layout stbirLayout;
@@ -178,6 +178,11 @@ vkShade::VulkanImage::VulkanImage(VulkanDevice& device, VkExtent2D size, VkForma
     m_format = format;
     m_usageFlags = usageFlags;
 
+    if (m_format == VK_FORMAT_D32_SFLOAT)
+        m_aspectFlags = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (m_format == VK_FORMAT_S8_UINT)
+        m_aspectFlags = VK_IMAGE_ASPECT_STENCIL_BIT;
+
     this->create_image();
     this->create_image_view();
 }
@@ -193,8 +198,13 @@ vkShade::VulkanImage::VulkanImage(VulkanDevice& device, VkImage image, VkExtent2
     m_extent.width  = size.width;
     m_extent.height = size.height;
     m_extent.depth  = 1;
-    m_format = format;
+    m_linearFormat = m_srgbFormat = m_format = format;
     m_owning = false;  // IMPORTANT! We don't own the image here.
+
+    if (m_format == VK_FORMAT_D32_SFLOAT)
+        m_aspectFlags = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (m_format == VK_FORMAT_S8_UINT)
+        m_aspectFlags = VK_IMAGE_ASPECT_STENCIL_BIT;
 
     // Only create the view (no image since we don't own it)
     this->create_image_view();
@@ -204,8 +214,8 @@ vkShade::VulkanImage::~VulkanImage()
 {
     Logger::trace("Destroying VulkanImage");
 
-    if (m_imageView != VK_NULL_HANDLE)
-        m_device.dispatch.DestroyImageView(m_device.handle, m_imageView, nullptr);
+    for (VkImageView view : { m_allMipsViews[0], m_allMipsViews[1], m_baseMipViews[0], m_baseMipViews[1] })
+        m_device.dispatch.DestroyImageView(m_device.handle, view, nullptr);
 
     if (m_owning && m_image != VK_NULL_HANDLE && m_allocation != VK_NULL_HANDLE)
         vmaDestroyImage(m_device.allocator, m_image, m_allocation);
@@ -213,13 +223,59 @@ vkShade::VulkanImage::~VulkanImage()
 
 void vkShade::VulkanImage::create_image()
 {
+    // Formats for the two view encodings. sRGB formats don't support storage usage.
+    m_linearFormat = m_srgbFormat = m_format;
+    if (!(m_usageFlags & VK_IMAGE_USAGE_STORAGE_BIT))
+    {
+        switch (m_format)
+        {
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+                m_linearFormat = VK_FORMAT_R8G8B8A8_UNORM;
+                m_srgbFormat  = VK_FORMAT_R8G8B8A8_SRGB;
+                break;
+            case VK_FORMAT_B8G8R8A8_UNORM:
+            case VK_FORMAT_B8G8R8A8_SRGB:
+                m_linearFormat = VK_FORMAT_B8G8R8A8_UNORM;
+                m_srgbFormat  = VK_FORMAT_B8G8R8A8_SRGB;
+                break;
+            default:
+                break;
+        }
+    }
+
+    // Pick the mip generation filter up front, since format support depends on the GPU.
+    // Not every format can be blitted, or filtered linearly (integer formats never can).
+    if (m_mipLevels > 1)
+    {
+        auto thisInstance = get_instance_from_handle(m_device.instance);
+        VkFormatProperties properties;
+        thisInstance.dispatch.GetPhysicalDeviceFormatProperties(
+            m_device.physicalDevice, m_format, &properties);
+        const VkFormatFeatureFlags features = properties.optimalTilingFeatures;
+
+        constexpr VkFormatFeatureFlags blitFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        if ((features & blitFeatures) == blitFeatures)
+        {
+            m_mipFilter = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
+                ? VK_FILTER_LINEAR
+                : VK_FILTER_NEAREST;
+        }
+        else
+        {
+            Logger::warn("Cannot generate mipmaps, format does not support blitting: {}",
+                         magic_enum::enum_name(m_format));
+        }
+    }
+
     VkImageCreateInfo imgInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext = nullptr,
+        .flags = m_linearFormat != m_srgbFormat ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u,
         .imageType = VK_IMAGE_TYPE_2D,
         .format = m_format,
         .extent = VkExtent3D {m_extent.width, m_extent.height, 1},
-        .mipLevels = 1,
+        .mipLevels = m_mipLevels,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,   // 1 sample per pixel = no MSAA
         .tiling = VK_IMAGE_TILING_OPTIMAL,  // Let the GPU move the data as it sees fit
@@ -254,55 +310,88 @@ void vkShade::VulkanImage::create_image_view()
         .subresourceRange = {
             .aspectMask = aspectFlags,
             .baseMipLevel = 0,
-            .levelCount = 1,
+            .levelCount = m_mipLevels,
             .baseArrayLayer = 0,
             .layerCount = 1,
         },
     };
 
-	VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_imageView));
+    // Each image gets four views: All mips (for sampling), and base mip only (for
+    //  attachments), in both encodings. The arrays are indexed by srgb (0 = linear/UNORM).
+    // Without an sRGB pair, both encodings use the native format.
+    for (bool srgb : { false, true })
+    {
+        viewInfo.format = srgb ? m_srgbFormat : m_linearFormat;
+
+        // Create a view containing the entire mip chain, for sampling.
+        viewInfo.subresourceRange.levelCount = m_mipLevels;
+        VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_allMipsViews[srgb]));
+
+        // Create a view containing only mip 0, for render targets.
+        viewInfo.subresourceRange.levelCount = 1;
+        VK_CHECK(m_device.dispatch.CreateImageView(m_device.handle, &viewInfo, nullptr, &m_baseMipViews[srgb]));
+    }
 }
 
-void vkShade::VulkanImage::blit_from(VkCommandBuffer cmd, VkImage source)
+void vkShade::VulkanImage::blit(VkCommandBuffer cmd, VulkanImage& destination)
 {
-    blit(cmd, source, m_image);
+    VkImageBlit2 blitRegion = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+        .srcSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+        .srcOffsets = {
+            {0, 0, 0},
+            { static_cast<int32_t>(m_extent.width), static_cast<int32_t>(m_extent.height), 1 },
+        },
+        .dstSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+        .dstOffsets = {
+            {0, 0, 0},
+            {
+                static_cast<int32_t>(destination.extent().width),
+                static_cast<int32_t>(destination.extent().height),
+                1
+            }
+        },
+    };
+
+    VkBlitImageInfo2 blitInfo = {
+        .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+        .srcImage = m_image,
+        .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .dstImage = destination.image(),
+        .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .regionCount = 1,
+        .pRegions = &blitRegion,
+        .filter = VK_FILTER_LINEAR,
+    };
+
+    m_device.dispatch.CmdBlitImage2(cmd, &blitInfo);
 }
 
-void vkShade::VulkanImage::blit_to(VkCommandBuffer cmd, VkImage destination)
+void vkShade::VulkanImage::clear_to_zero()
 {
-    blit(cmd, m_image, destination);
-}
+    immediate_submit([&](VkCommandBuffer cmd)
+    {
+        this->transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-void vkShade::VulkanImage::blit(VkCommandBuffer cmd, VkImage source, VkImage destination)
-{
-	VkImageBlit2 blitRegion{ .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2, .pNext = nullptr };
+        const VkClearColorValue zero {};
+        const VkImageSubresourceRange range = vkinit::image_subresource_range(VK_IMAGE_ASPECT_COLOR_BIT);
 
-    blitRegion.srcOffsets[0] = { 0, 0, 0 };
-    blitRegion.srcOffsets[1] = { (int32_t)m_extent.width, (int32_t)m_extent.height, 1 };
+        m_device.dispatch.CmdClearColorImage(cmd, m_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                             &zero, 1, &range);
 
-    blitRegion.dstOffsets[0] = { 0, 0, 0 };
-    blitRegion.dstOffsets[1] = { (int32_t)m_extent.width, (int32_t)m_extent.height, 1 };
-
-	blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	blitRegion.srcSubresource.baseArrayLayer = 0;
-	blitRegion.srcSubresource.layerCount = 1;
-	blitRegion.srcSubresource.mipLevel = 0;
-
-	blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	blitRegion.dstSubresource.baseArrayLayer = 0;
-	blitRegion.dstSubresource.layerCount = 1;
-	blitRegion.dstSubresource.mipLevel = 0;
-
-	VkBlitImageInfo2 blitInfo{ .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2, .pNext = nullptr };
-	blitInfo.srcImage = m_image;
-	blitInfo.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-	blitInfo.dstImage = destination;
-	blitInfo.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	blitInfo.filter = VK_FILTER_LINEAR;
-	blitInfo.regionCount = 1;
-	blitInfo.pRegions = &blitRegion;
-
-	m_device.dispatch.CmdBlitImage2(cmd, &blitInfo);
+        // Leave it ready for sampling, the same as upload() does.
+        this->transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    });
 }
 
 VkFormat vkShade::VulkanImage::convert_format(reshadefx::texture_format format)
@@ -337,14 +426,135 @@ VkFormat vkShade::VulkanImage::convert_format(reshadefx::texture_format format)
     std::unreachable();
 }
 
+void vkShade::VulkanImage::generate_mipmaps(VkCommandBuffer cmd)
+{
+    if (!m_mipFilter)
+        return;
+
+    // Transition the whole image, so every level starts out matching.
+    this->transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+    // Transitions one mip level from TRANSFER_DST to TRANSFER_SRC
+    VkImageMemoryBarrier2 levelBarrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .image = m_image,
+        .subresourceRange = { m_aspectFlags, 0, 1, 0, 1 },
+    };
+    VkDependencyInfo depInfo = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &levelBarrier,
+    };
+
+    VkExtent2D currentMipSize = {m_extent.width, m_extent.height};
+    for (uint32_t mipLevel = 1; mipLevel < m_mipLevels; mipLevel++)
+    {
+        // Transition source mip level (mip - 1) to TRANSFER_SRC
+        levelBarrier.subresourceRange.baseMipLevel = mipLevel - 1;
+        m_device.dispatch.CmdPipelineBarrier2(cmd, &depInfo);
+
+        // Perform the blit from 'mip - 1' to 'mip'
+        VkExtent2D nextMipSize;
+        nextMipSize.width  = std::max(1u, currentMipSize.width / 2);
+        nextMipSize.height = std::max(1u, currentMipSize.height / 2);
+
+        VkImageBlit2 blitRegion = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+            .srcSubresource = {
+                .aspectMask = m_aspectFlags,
+                .mipLevel = mipLevel - 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+            .srcOffsets = {
+                {0, 0, 0},
+                {
+                    .x = static_cast<int32_t>(currentMipSize.width),
+                    .y = static_cast<int32_t>(currentMipSize.height),
+                    .z = 1,
+                }
+            },
+            .dstSubresource = {
+                .aspectMask = m_aspectFlags,
+                .mipLevel = mipLevel,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+            .dstOffsets = {
+                {0, 0, 0},
+                {
+                    .x = static_cast<int32_t>(nextMipSize.width),
+                    .y = static_cast<int32_t>(nextMipSize.height),
+                    .z = 1,
+                }
+            }
+        };
+
+        VkBlitImageInfo2 blitInfo = {
+            .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+            .srcImage = m_image,
+            .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .dstImage = m_image,
+            .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .regionCount = 1,
+            .pRegions = &blitRegion,
+            .filter = *m_mipFilter,
+        };
+
+        m_device.dispatch.CmdBlitImage2(cmd, &blitInfo);
+
+        // Update mip size for next iteration
+        currentMipSize = nextMipSize;
+    }
+
+    // Transition the last level too, so the entire chain matches again.
+    levelBarrier.subresourceRange.baseMipLevel = m_mipLevels - 1;
+    m_device.dispatch.CmdPipelineBarrier2(cmd, &depInfo);
+
+    m_currentLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+}
+
+void vkShade::VulkanImage::immediate_submit(const std::function<void(VkCommandBuffer)>& function)
+{
+    // Record and submit a one-time command buffer
+    VkCommandBufferAllocateInfo cmdBufAllocInfo = vkinit::command_buffer_allocate_info(m_device.commandPool);
+
+    VkCommandBuffer cmd;
+
+    // NOTE: Command buffers are dispatchable types. Their creation must go through our
+    //  own hook, not the dispatch table, to ensure the dispatch pointer fixup runs.
+    VK_CHECK(vkShade_AllocateCommandBuffers(m_device.handle, &cmdBufAllocInfo, &cmd));
+
+    VkCommandBufferBeginInfo beginInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    VK_CHECK(m_device.dispatch.BeginCommandBuffer(cmd, &beginInfo));
+
+    function(cmd);
+
+    VK_CHECK(m_device.dispatch.EndCommandBuffer(cmd));
+
+    VkSubmitInfo submitInfo = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &cmd,
+    };
+
+    VK_CHECK(m_device.dispatch.QueueSubmit(m_device.queue, 1, &submitInfo, VK_NULL_HANDLE));
+    VK_CHECK(m_device.dispatch.QueueWaitIdle(m_device.queue));
+
+    m_device.dispatch.FreeCommandBuffers(m_device.handle, m_device.commandPool, 1, &cmd);
+}
+
 void vkShade::VulkanImage::transition_layout(VkCommandBuffer cmd, VkImageLayout newLayout)
 {
-    VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    if (m_format == VK_FORMAT_D32_SFLOAT)
-        aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    if (m_format == VK_FORMAT_S8_UINT)
-        aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
-
     VkImageMemoryBarrier2 imageBarrier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -355,9 +565,9 @@ void vkShade::VulkanImage::transition_layout(VkCommandBuffer cmd, VkImageLayout 
         .newLayout = newLayout,
         .image = m_image,
         .subresourceRange = {
-            .aspectMask = aspectMask,
+            .aspectMask = m_aspectFlags,
             .baseMipLevel = 0,
-            .levelCount = 1,
+            .levelCount = VK_REMAINING_MIP_LEVELS,
             .baseArrayLayer = 0,
             .layerCount = 1,
         },
@@ -380,24 +590,6 @@ void vkShade::VulkanImage::upload(const void* data, size_t size)
     VulkanBuffer staging(m_device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY);
     staging.write(data, size);
 
-    // Record and submit a one-time command buffer
-    VkCommandBufferAllocateInfo cmdBufAllocInfo = vkinit::command_buffer_allocate_info(m_device.commandPool);
-
-    VkCommandBuffer cmd;
-
-    // NOTE: Command buffers are dispatchable types. Their creation must go through our
-    //  own hook, not the dispatch table, to ensure the dispatch pointer fixup runs.
-    VK_CHECK(vkShade_AllocateCommandBuffers(m_device.handle, &cmdBufAllocInfo, &cmd));
-
-    VkCommandBufferBeginInfo beginInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    };
-    VK_CHECK(m_device.dispatch.BeginCommandBuffer(cmd, &beginInfo));
-
-    // Transition UNDEFINED -> TRANSFER_DST_OPTIMAL
-    this->transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-
     VkBufferImageCopy copyRegion = {
         .imageSubresource = {
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -412,22 +604,18 @@ void vkShade::VulkanImage::upload(const void* data, size_t size)
         }
     };
 
-    m_device.dispatch.CmdCopyBufferToImage(cmd, staging.buffer(), m_image,
-                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+    this->immediate_submit([&](VkCommandBuffer cmd)
+    {
+        // Transition UNDEFINED -> TRANSFER_DST_OPTIMAL
+        this->transition_layout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-    // Transition TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
-    this->transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        m_device.dispatch.CmdCopyBufferToImage(cmd, staging.buffer(), m_image,
+                                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 
-    VK_CHECK(m_device.dispatch.EndCommandBuffer(cmd));
+        if (m_mipLevels > 1)
+            this->generate_mipmaps(cmd);
 
-    VkSubmitInfo submitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &cmd,
-    };
-
-    VK_CHECK(m_device.dispatch.QueueSubmit(m_device.queue, 1, &submitInfo, VK_NULL_HANDLE));
-    VK_CHECK(m_device.dispatch.QueueWaitIdle(m_device.queue));
-
-    m_device.dispatch.FreeCommandBuffers(m_device.handle, m_device.commandPool, 1, &cmd);
+        // Transition TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL
+        this->transition_layout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    });
 }
