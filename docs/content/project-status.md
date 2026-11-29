@@ -27,7 +27,6 @@ Some ReShade effects and preset features do not work properly yet. For example:
 ### Near-term (v0.2.x+)
 
 - [ ] Improve input handling and add capture support
-- [ ] Improve ReShade FX image compatbility
 - [ ] Support forced HDR presentation (for reverse tonemapping shaders)
 - [ ] Support effects with multiple techniques
 - [ ] Support ReShade's input runtime uniforms
