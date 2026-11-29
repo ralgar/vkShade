@@ -201,7 +201,6 @@ void vkShade::GuiManager::rebuild_fonts(const uint32_t size)
 
     io.FontDefault = regularFont;
 
-    ImGui_ImplVulkan_DestroyFontsTexture();
     ImGui_ImplVulkan_CreateFontsTexture();
 }
 
