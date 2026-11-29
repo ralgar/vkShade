@@ -137,13 +137,24 @@ void vkShade::VulkanImage::load_from_file(const std::string& filePath)
                 std::string(magic_enum::enum_name(m_format)));
     }
 
+    // Always load RGBA, then keep the leading channels. Asking stb_image for one
+    // or two channels would give luminance or luminance+alpha instead of R or RG.
     int32_t srcWidth, srcHeight, srcChannels;
-    stbi_uc* pixels = stbi_load(filePath.c_str(), &srcWidth, &srcHeight, &srcChannels, channels);
+    stbi_uc* pixels = stbi_load(filePath.c_str(), &srcWidth, &srcHeight, &srcChannels, STBI_rgb_alpha);
 
     if (!pixels)
     {
         Logger::error("Failed to load image: {}", filePath);
         throw std::runtime_error("Failed to load image: " + filePath);
+    }
+
+    // Pack in place, like ReShade does. The destination never overtakes the source.
+    if (channels < 4)
+    {
+        const size_t pixelCount = static_cast<size_t>(srcWidth) * static_cast<size_t>(srcHeight);
+        for (size_t i = 0; i < pixelCount; i++)
+            for (int32_t c = 0; c < channels; c++)
+                pixels[i * channels + c] = pixels[i * 4 + c];
     }
 
     // Resize the image if it doesn't match the requested size
