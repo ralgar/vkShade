@@ -291,6 +291,7 @@ bool vkShade::ReshadeEffect::compile(std::filesystem::path filePath)
 	pp.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
     pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", std::to_string(format_bit_depth(m_swapchainInfo.format)));
     pp.add_macro_definition("BUFFER_COLOR_SPACE", std::to_string(convert_color_space(m_swapchainInfo.colorSpace)));
+    pp.add_macro_definition("BUFFER_COLOR_FORMAT", std::to_string(convert_color_format(m_swapchainInfo.format)));
 
     // Add include paths
     auto& config = vkShade::Locator<vkShade::ConfigManager>::get().app();
@@ -461,6 +462,37 @@ vkShade::Uniform::BaseType vkShade::ReshadeEffect::convert_uniform_type(reshadef
     if (type.base == T::t_bool)     return Uniform::BaseType::Bool;
 
     throw std::invalid_argument("Unsupported uniform type");;
+}
+
+uint32_t vkShade::ReshadeEffect::convert_color_format(VkFormat format)
+{
+    // BUFFER_COLOR_FORMAT takes ReShade's api::format values, not VkFormat.
+    // ReShade reports sRGB formats as their linear (UNORM) equivalent.
+    switch (format)
+    {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+            return 28;  // r8g8b8a8_unorm
+
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB:
+            return 87;  // b8g8r8a8_unorm
+
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+            return 24;  // r10g10b10a2_unorm
+
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+            return 0x42475331;  // b10g10r10a2_unorm
+
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+            return 10;  // r16g16b16a16_float
+
+        case VK_FORMAT_R16G16B16A16_UNORM:
+            return 11;  // r16g16b16a16_unorm
+
+        default:
+            return 0;  // Unknown
+    }
 }
 
 uint32_t vkShade::ReshadeEffect::convert_color_space(VkColorSpaceKHR colorSpace)

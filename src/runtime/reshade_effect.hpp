@@ -137,6 +137,7 @@ namespace vkShade
         static Uniform::BaseType   convert_uniform_type(reshadefx::type type);
         static Uniform::UiType     convert_uniform_ui_type(const std::string& type);
 
+        static uint32_t convert_color_format(VkFormat format);
         static uint32_t convert_color_space(VkColorSpaceKHR colorSpace);
         static uint32_t format_bit_depth(VkFormat format);
     };
