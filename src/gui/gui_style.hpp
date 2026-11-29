@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <imgui.h>
 
 namespace vkShade
@@ -47,6 +49,7 @@ namespace vkShade
         constexpr ImVec4 BACKGROUND_COLOR = ImVec4(0.12f, 0.12f, 0.13f, 1.0f);
         constexpr ImVec4 FRAME_BG_COLOR = ImVec4(0.20f, 0.20f, 0.22f, 1.0f);
 
+        static constexpr uint32_t DEFAULT_FONT_SIZE = 14;
         inline ImFont* RegularFont = nullptr;
         inline ImFont* MonoFont = nullptr;
 

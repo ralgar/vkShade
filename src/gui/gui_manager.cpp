@@ -104,7 +104,7 @@ vkShade::GuiManager::GuiManager(VulkanDevice deviceContext, VkFormat swapchainFo
 
     // Load font and subscribe to config changes
     auto& config = vkShade::Locator<vkShade::ConfigManager>::get().app();
-    uint32_t fontSize = config.get<uint32_t>("UI", "FontSize").value_or(14u);
+    uint32_t fontSize = config.get<uint32_t>("UI", "FontSize").value_or(UIStyle::DEFAULT_FONT_SIZE);
     this->rebuild_fonts(fontSize);
     config.on_changed("UI", "FontSize").connect<&GuiManager::on_font_size_changed>(this);
 
@@ -148,7 +148,7 @@ void vkShade::GuiManager::draw_cursor()
 
 void vkShade::GuiManager::on_font_size_changed(const std::string& key, uint32_t value)
 {
-    this->rebuild_fonts(value);
+    this->rebuild_fonts(value ? value : UIStyle::DEFAULT_FONT_SIZE);
 }
 
 void vkShade::GuiManager::on_keyboard_event(const KeyboardEvent& event)
