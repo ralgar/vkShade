@@ -61,49 +61,82 @@ VK_LAYER_EXPORT VkResult VKAPI_CALL vkShade_CreateDevice(
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
-    // Check if dynamic rendering is enabled
-    const VkPhysicalDeviceVulkan13Features* features13 = nullptr;
-    const void* pNext = pCreateInfo->pNext;
-    while (pNext)
+    // vkShade requires dynamic rendering and synchronization2. Look for any
+    //  structs in the application's pNext chain which already hold these flags.
+    VkPhysicalDeviceVulkan13Features* features13 = nullptr;
+    VkPhysicalDeviceDynamicRenderingFeatures* dynamicRendering = nullptr;
+    VkPhysicalDeviceSynchronization2Features* synchronization2 = nullptr;
+
+    // We cast away const, because these may need to be edited in place. A chain
+    //  can't be safely copied, as it may hold structs of unknown size.
+    auto* header = static_cast<VkBaseOutStructure*>(const_cast<void*>(pCreateInfo->pNext));
+    while (header)
     {
-        auto* header = (VkBaseInStructure*)pNext;
-        if (header->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
+        switch (header->sType)
         {
-            features13 = (VkPhysicalDeviceVulkan13Features*)header;
-            break;
+            case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES:
+                features13 = reinterpret_cast<VkPhysicalDeviceVulkan13Features*>(header);
+                break;
+            case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES:
+                dynamicRendering = reinterpret_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(header);
+                break;
+            case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES:
+                synchronization2 = reinterpret_cast<VkPhysicalDeviceSynchronization2Features*>(header);
+                break;
+            default:
+                break;
         }
-        pNext = header->pNext;
+
+        // Step to the next struct in the chain.
+        header = header->pNext;
     }
 
-    // If not enabled, inject it
-    VkPhysicalDeviceVulkan13Features myFeatures13 = {};
+    // Our own structs, only added to the chain if the application has none.
     VkDeviceCreateInfo modifiedCreateInfo = *pCreateInfo;
-    const VkDeviceCreateInfo* finalCreateInfo = pCreateInfo;
+    VkPhysicalDeviceDynamicRenderingFeatures myDynamicRendering = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+        .pNext = nullptr,
+        .dynamicRendering = VK_TRUE,
+    };
+    VkPhysicalDeviceSynchronization2Features mySynchronization2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
+        .pNext = nullptr,
+        .synchronization2 = VK_TRUE,
+    };
 
-    if (!features13 || !features13->dynamicRendering)
+    // If we found Vulkan13Features, enable the features we want.
+    if (features13)
     {
-        vkShade::Logger::debug("Injecting Dynamic Rendering feature");
-
-        if (features13)
+        features13->dynamicRendering = VK_TRUE;
+        features13->synchronization2 = VK_TRUE;
+    }
+    else
+    {
+        // We add the standalone structs rather than Vulkan13Features, which may not be combined
+        //  with any other struct for a 1.3 feature (VUID-VkDeviceCreateInfo-pNext-06532).
+        if (dynamicRendering)
         {
-            myFeatures13 = *features13;
-            myFeatures13.dynamicRendering = VK_TRUE;
-            myFeatures13.synchronization2 = VK_TRUE;
+            dynamicRendering->dynamicRendering = VK_TRUE;
         }
         else
         {
-            myFeatures13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-            myFeatures13.pNext = const_cast<void*>(pCreateInfo->pNext);
-            myFeatures13.dynamicRendering = VK_TRUE;
-            myFeatures13.synchronization2 = VK_TRUE;
+            myDynamicRendering.pNext = const_cast<void*>(modifiedCreateInfo.pNext);
+            modifiedCreateInfo.pNext = &myDynamicRendering;
         }
 
-        modifiedCreateInfo.pNext = &myFeatures13;
-        finalCreateInfo = &modifiedCreateInfo;
+        if (synchronization2)
+        {
+            synchronization2->synchronization2 = VK_TRUE;
+        }
+        else
+        {
+            mySynchronization2.pNext = const_cast<void*>(modifiedCreateInfo.pNext);
+            modifiedCreateInfo.pNext = &mySynchronization2;
+        }
     }
 
     // Call through to next layer with modified createInfo
-    VkResult result = create_func(physicalDevice, finalCreateInfo, pAllocator, pDevice);
+    VkResult result = create_func(physicalDevice, &modifiedCreateInfo, pAllocator, pDevice);
     if (result != VK_SUCCESS)
     {
         vkShade::Logger::error("Failed to create device: {}", magic_enum::enum_name(result));
