@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../window.hpp"
+#include "panel.hpp"
 
 namespace vkShade
 {
-    class AboutWindow : public GuiWindow
+    class AboutPanel : public GuiPanel
     {
     public:
         void render() override;

@@ -3,8 +3,8 @@
 #include "config/config_store.hpp"
 #include "../panels/effects_panel.hpp"
 #include "../panels/log_panel.hpp"
+#include "../panels/about_panel.hpp"
 #include "../window.hpp"
-#include "about_window.hpp"
 
 namespace vkShade
 {
@@ -23,9 +23,7 @@ namespace vkShade
         // Panels
         EffectsPanel m_effectsPanel;
         LogPanel     m_logPanel;
-
-        // Sub-windows
-        AboutWindow m_aboutWindow;
+        AboutPanel m_aboutPanel;
 
         void render_menu_bar();
     };

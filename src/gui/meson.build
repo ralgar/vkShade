@@ -1,8 +1,7 @@
 libgui_source = [
+  'panels/about_panel.cpp',
   'panels/effects_panel.cpp',
   'panels/log_panel.cpp',
-  'windows/about_window.cpp',
-  'windows/main_window.cpp',
   'gui_manager.cpp',
 ]
 
