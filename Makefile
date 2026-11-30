@@ -65,6 +65,7 @@ test: install
 .PHONY: validate
 validate: install
 	VK_LOADER_LAYERS_ENABLE=VK_LAYER_KHRONOS_validation \
+	VK_VALIDATION_VALIDATE_SYNC=1 \
 	ENABLE_VKSHADE=1 $(VKCUBE_COMMAND)
 
 .PHONY: docs

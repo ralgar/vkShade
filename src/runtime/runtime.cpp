@@ -70,6 +70,15 @@ vkShade::Runtime::Runtime(VulkanDevice& device, VkSwapchainKHR swapchain, VkSwap
 
     VK_CHECK(m_device.dispatch.CreateFence(m_device.handle, &fenceInfo, nullptr, &m_fence));
 
+    // Create the render semaphores
+    VkSemaphoreCreateInfo semaphoreInfo = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+    };
+
+    m_renderSemaphores.resize(imageCount);
+    for (auto& semaphore : m_renderSemaphores)
+        VK_CHECK(m_device.dispatch.CreateSemaphore(m_device.handle, &semaphoreInfo, nullptr, &semaphore));
+
     // Allocate command buffer
     VkCommandBufferAllocateInfo allocInfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -103,7 +112,13 @@ vkShade::Runtime::~Runtime()
     // Wait for the command buffer to finish executing
     VK_CHECK(m_device.dispatch.WaitForFences(m_device.handle, 1, &m_fence, VK_TRUE, FENCE_TIMEOUT_NS));
 
-    // Clean up
+    // The fence doesn't cover present, which may still be waiting on a semaphore.
+    VK_CHECK(m_device.dispatch.QueueWaitIdle(m_device.queue));
+
+    // Clean up Vulkan resources
+    for (auto semaphore : m_renderSemaphores)
+        m_device.dispatch.DestroySemaphore(m_device.handle, semaphore, nullptr);
+
     m_device.dispatch.DestroyCommandPool(m_device.handle, m_commandPool, nullptr);
     m_device.dispatch.DestroyFence(m_device.handle, m_fence, nullptr);
 
@@ -174,7 +189,7 @@ void vkShade::Runtime::on_reload_effects(const Events::ReloadEffects& event)
     this->on_effects_changed("Effects", effects.value_or(std::vector<std::string>{}));
 }
 
-void vkShade::Runtime::render(uint32_t imageIndex)
+VkSemaphore vkShade::Runtime::render(uint32_t imageIndex, std::span<const VkSemaphore> waitSemaphores)
 {
     VulkanImage* swapchainImage = m_images.at(imageIndex).get();
     const auto reshadeFrameState = this->update_time();
@@ -254,14 +269,25 @@ void vkShade::Runtime::render(uint32_t imageIndex)
     // End and submit
     VK_CHECK(m_device.dispatch.EndCommandBuffer(m_commandBuffer));
 
+    // We can't start rendering until the wait semaphores are signaled.
+    std::vector<VkPipelineStageFlags> waitStages(waitSemaphores.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkSemaphore renderSemaphore = m_renderSemaphores.at(imageIndex);
+
     VkSubmitInfo submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = static_cast<uint32_t>(waitSemaphores.size()),
+        .pWaitSemaphores = waitSemaphores.data(),
+        .pWaitDstStageMask = waitStages.data(),
         .commandBufferCount = 1,
         .pCommandBuffers = &m_commandBuffer,
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = &renderSemaphore,
     };
 
     VK_CHECK(m_device.dispatch.QueueSubmit(m_device.queue, 1, &submitInfo, m_fence));
     m_frameCount++;
+
+    return renderSemaphore;
 }
 
 vkShade::VulkanImage& vkShade::Runtime::image(size_t index) const
