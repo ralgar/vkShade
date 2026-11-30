@@ -134,6 +134,10 @@ void vkShade::MainWindow::render_menu_bar()
         {
             std::string filePath = ImGuiFileDialog::Instance()->GetFilePathName();
             m_preset.save(filePath);
+
+            // Save last preset location
+            m_config.set("Preferences", "LastPresetPath", filePath);
+            m_config.save();
         }
 
         ImGuiFileDialog::Instance()->Close();
