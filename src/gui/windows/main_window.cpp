@@ -38,12 +38,15 @@ void vkShade::MainWindow::render()
                 ImGui::EndTabItem();
             }
 
+            if (ImGui::BeginTabItem("About###about"))
+            {
+                m_aboutPanel.render();
+                ImGui::EndTabItem();
+            }
+
             ImGui::EndTabBar();
         }
     }
-
-    if (m_aboutWindow.visible())
-        m_aboutWindow.render();
 
     ImGui::End();
 }
@@ -94,16 +97,6 @@ void vkShade::MainWindow::render_menu_bar()
             if (ImGui::MenuItem("Close"))
             {
                 m_visible = false;
-            }
-
-            ImGui::EndMenu();
-        }
-
-        if (ImGui::BeginMenu("Help"))
-        {
-            if (ImGui::MenuItem("About"))
-            {
-                m_aboutWindow.visible(true);
             }
 
             ImGui::EndMenu();
