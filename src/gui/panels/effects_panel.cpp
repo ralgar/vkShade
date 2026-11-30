@@ -1,5 +1,8 @@
 #include "effects_panel.hpp"
 
+#include <imgui.h>
+#include <ImGuiFileDialog.h>
+
 #include "config/config_manager.hpp"
 #include "core/events/reload_effects.hpp"
 #include "core/service_locator.hpp"
@@ -7,7 +10,6 @@
 #include "runtime/runtime.hpp"
 #include "../gui_helpers.hpp"
 #include "../gui_style.hpp"
-#include "imgui.h"
 
 vkShade::EffectsPanel::EffectsPanel()
     : m_config(vkShade::Locator<ConfigManager>::get().app()),
@@ -17,6 +19,8 @@ vkShade::EffectsPanel::EffectsPanel()
 
 void vkShade::EffectsPanel::render()
 {
+    render_menu_bar();
+
     ImVec2 contentSize = ImGui::GetContentRegionAvail();
 
     float uniformHeight = contentSize.y * 0.55f;
@@ -311,6 +315,87 @@ bool vkShade::EffectsPanel::render_effect_listbox(const char* label,
     }
 
     return changed;
+}
+
+void vkShade::EffectsPanel::render_menu_bar()
+{
+    // Override custom padding and use the default (much less) for menus
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+
+    if (ImGui::BeginMenuBar())
+    {
+        if (ImGui::BeginMenu("File"))
+        {
+            if (ImGui::MenuItem("New"))
+            {
+                m_preset.clear();
+            }
+
+            if (ImGui::MenuItem("Open"))
+            {
+                IGFD::FileDialogConfig config;
+                config.path = ".";
+                config.flags = ImGuiFileDialogFlags_Modal;
+                config.countSelectionMax = 1;
+                ImGuiFileDialog::Instance()->OpenDialog(
+                    "OpenPreset", "Open Preset", "Preset Files (*.ini){.ini}", config);
+            }
+
+            ImGui::Separator();
+
+            if (ImGui::MenuItem("Save", nullptr, nullptr, m_preset.has_file()))
+            {
+                m_preset.save();
+            }
+
+            if (ImGui::MenuItem("Save As", nullptr, nullptr, true))
+            {
+                IGFD::FileDialogConfig config;
+                config.path = ".";
+                config.flags = ImGuiFileDialogFlags_Modal | ImGuiFileDialogFlags_ConfirmOverwrite;
+                config.countSelectionMax = 1;
+                ImGuiFileDialog::Instance()->OpenDialog(
+                    "SavePreset", "Save Preset", "Preset Files (*.ini){.ini}", config);
+            }
+
+            ImGui::EndMenu();
+        }
+
+        ImGui::EndMenuBar();
+    }
+
+    // Draw the file dialogs and define their handlers
+    if (ImGuiFileDialog::Instance()->Display("OpenPreset", ImGuiWindowFlags_NoCollapse, ImVec2(600, 400)))
+    {
+        if (ImGuiFileDialog::Instance()->IsOk())
+        {
+            std::string filePath = ImGuiFileDialog::Instance()->GetFilePathName();
+            m_preset.load(filePath);
+
+            // Save last preset location
+            m_config.set("Preferences", "LastPresetPath", filePath);
+            m_config.save();
+        }
+
+        ImGuiFileDialog::Instance()->Close();
+    }
+
+    if (ImGuiFileDialog::Instance()->Display("SavePreset", ImGuiWindowFlags_NoCollapse, ImVec2(600, 400)))
+    {
+        if (ImGuiFileDialog::Instance()->IsOk())
+        {
+            std::string filePath = ImGuiFileDialog::Instance()->GetFilePathName();
+            m_preset.save(filePath);
+
+            // Save last preset location
+            m_config.set("Preferences", "LastPresetPath", filePath);
+            m_config.save();
+        }
+
+        ImGuiFileDialog::Instance()->Close();
+    }
+
+    ImGui::PopStyleVar();  // WindowPadding
 }
 
 void vkShade::EffectsPanel::render_uniform_controls()

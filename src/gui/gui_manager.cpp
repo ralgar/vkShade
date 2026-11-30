@@ -10,7 +10,6 @@
 #include "core/logger.hpp"
 #include "hooks/hooks.hpp"
 #include "input/input_events.hpp"
-#include "windows/main_window.hpp"
 #include "vk/macros.hpp"
 #include "gui_style.hpp"
 #include "input_helpers.hpp"
@@ -135,6 +134,32 @@ vkShade::GuiManager::~GuiManager()
     thisDevice.dispatch.DestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
 }
 
+void vkShade::GuiManager::draw()
+{
+    // Hide the per-tab close buttons. Each dock area still gets its own,
+    //  which closes the whole GUI since all panels share m_visible.
+    ImGuiWindowClass panelClass;
+    panelClass.TabItemFlagsOverrideSet = ImGuiTabItemFlags_NoCloseButton;
+
+    // Don't let panels steal focus, so the selected tab is preserved.
+    ImGuiWindowFlags panelFlags = ImGuiWindowFlags_NoFocusOnAppearing;
+
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin("Effects###effects", &m_visible, panelFlags | ImGuiWindowFlags_MenuBar))
+        m_effectsPanel.render();
+    ImGui::End();
+
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin("Logs###logs", &m_visible, panelFlags))
+        m_logPanel.render();
+    ImGui::End();
+
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin("About###about", &m_visible, panelFlags))
+        m_aboutPanel.render();
+    ImGui::End();
+}
+
 void vkShade::GuiManager::draw_cursor()
 {
     // Draw a small, circular cursor. Highly visible.
@@ -243,7 +268,9 @@ void vkShade::GuiManager::setup_dockspace()
 
         ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Left, 0.30f, &dockLeft, &dockMain);
 
-        ImGui::DockBuilderDockWindow("vkShade", dockLeft);
+        ImGui::DockBuilderDockWindow("Effects###effects", dockLeft);
+        ImGui::DockBuilderDockWindow("Logs###logs", dockLeft);
+        ImGui::DockBuilderDockWindow("About###about", dockLeft);
 
         ImGui::DockBuilderFinish(dockspaceId);
     }
@@ -261,11 +288,10 @@ void vkShade::GuiManager::update(float deltaTime, VkExtent2D swapchainExtent)
     ImGui::NewFrame();
 
 
-    if (m_mainWindow.visible())
+    if (m_visible)
     {
         setup_dockspace();
-
-        m_mainWindow.render();
+        draw();
 
         // Last: Draw the cursor on top of everything
         this->draw_cursor();

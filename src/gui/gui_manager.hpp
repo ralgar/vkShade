@@ -3,7 +3,9 @@
 #include <vulkan/vulkan_core.h>
 
 #include "hooks/hooks.hpp"
-#include "windows/main_window.hpp"
+#include "panels/about_panel.hpp"
+#include "panels/effects_panel.hpp"
+#include "panels/log_panel.hpp"
 
 namespace vkShade
 {
@@ -20,8 +22,8 @@ namespace vkShade
         ~GuiManager();
 
         // FIXME: These are useless indirection
-        bool visible() { return m_mainWindow.visible(); }
-        void visible(bool value) { m_mainWindow.visible(value); }
+        bool visible() const { return m_visible; }
+        void visible(bool value) { m_visible = value; }
 
         void update(float deltaTime, VkExtent2D swapchainExtent);
 
@@ -31,8 +33,13 @@ namespace vkShade
 
         bool m_dockspaceInitialized {false};
 
-        MainWindow m_mainWindow;
+        bool m_visible {false};
 
+        EffectsPanel m_effectsPanel;
+        LogPanel     m_logPanel;
+        AboutPanel   m_aboutPanel;
+
+        void draw();
         void draw_cursor();
 
         // Input event callbacks
