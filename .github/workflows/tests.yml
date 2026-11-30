@@ -64,6 +64,20 @@ jobs:
       - name: Test documentation
         run: mkdocs build --strict -f ./docs/mkdocs.yml
 
+  editorconfig:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install editorconfig-checker
+        uses: editorconfig-checker/action-editorconfig-checker@v3.0.0
+        with:
+          version: v3.11.1
+
+      - name: Check files
+        run: editorconfig-checker -disable-indentation -disable-indent-size
+
   lint:
     runs-on: ubuntu-latest
     steps:
