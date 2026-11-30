@@ -112,6 +112,10 @@ VK_LAYER_EXPORT VkResult VKAPI_CALL vkShade_QueuePresentKHR(VkQueue queue, const
     if (input.is_action_just_pressed("ToggleEffects"))
         internalCfg.set<bool>("__INTERNAL__", "EffectsEnabled", !effectsEnabled);
 
+    // The first submission waits on the application's semaphores. Present then waits on ours instead.
+    std::span<const VkSemaphore> appSemaphores(pPresentInfo->pWaitSemaphores, pPresentInfo->waitSemaphoreCount);
+    std::vector<VkSemaphore> presentSemaphores;
+
     // For each swapchain being presented
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++)
     {
@@ -121,16 +125,21 @@ VK_LAYER_EXPORT VkResult VKAPI_CALL vkShade_QueuePresentKHR(VkQueue queue, const
         auto it = g_runtimes.find(swapchain);
         if (it == g_runtimes.end())
         {
+            // We can't return early here, as earlier submissions may have consumed the semaphores.
             vkShade::Logger::error("Swapchain not found in present");
-            return thisDevice.dispatch.QueuePresentKHR(queue, pPresentInfo);
+            continue;
         }
 
-        auto& runtime = it->second;
-
-        // Render layer
-        runtime.render(imageIndex);
+        // Render runtime
+        presentSemaphores.push_back(it->second.render(imageIndex, appSemaphores));
+        appSemaphores = {};  // Only the first submission can wait on these.
     }
 
+    // Swap the application's semaphores with our own.
+    VkPresentInfoKHR modifiedPresentInfo = *pPresentInfo;
+    modifiedPresentInfo.waitSemaphoreCount = static_cast<uint32_t>(presentSemaphores.size());
+    modifiedPresentInfo.pWaitSemaphores = presentSemaphores.data();
+
     // Call down the chain to present
-    return thisDevice.dispatch.QueuePresentKHR(queue, pPresentInfo);
+    return thisDevice.dispatch.QueuePresentKHR(queue, &modifiedPresentInfo);
 }

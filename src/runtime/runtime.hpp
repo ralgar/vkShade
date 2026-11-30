@@ -38,8 +38,9 @@ namespace vkShade
         void on_effects_changed(const std::string& key, std::vector<std::string> effects);
         void on_reload_effects(const Events::ReloadEffects& event);
 
-        // Render layer on top of swapchain
-        void render(uint32_t imageIndex);
+        // Render layer on top of swapchain. The submission waits on waitSemaphores,
+        //  and the returned semaphore is signaled when it completes.
+        VkSemaphore render(uint32_t imageIndex, std::span<const VkSemaphore> waitSemaphores);
 
     private:
         using Clock = std::chrono::steady_clock;
@@ -60,6 +61,9 @@ namespace vkShade
         VkFence m_fence {VK_NULL_HANDLE};
         VkCommandPool m_commandPool {VK_NULL_HANDLE};
         VkCommandBuffer m_commandBuffer {VK_NULL_HANDLE};
+
+        // Signaled by our submission and waited on by present, one per swapchain image.
+        std::vector<VkSemaphore> m_renderSemaphores;
 
         // Effects render into the back buffer, and sample COLOR from a copy of it.
         std::shared_ptr<VulkanImage> m_backBuffer;
