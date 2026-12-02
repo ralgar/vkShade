@@ -54,7 +54,7 @@ VK_LAYER_EXPORT VkResult VKAPI_CALL vkShade_CreateDevice(
     layerInfo->u.pLayerInfo = layerInfo->u.pLayerInfo->pNext;  // Move chain on for next layer
 
     // Get vkCreateDevice from next layer
-    PFN_vkCreateDevice create_func = (PFN_vkCreateDevice)gipa(VK_NULL_HANDLE, "vkCreateDevice");
+    PFN_vkCreateDevice create_func = (PFN_vkCreateDevice)gipa(thisInstance.handle, "vkCreateDevice");
     if (!create_func)
     {
         vkShade::Logger::error("Failed to get vkCreateDevice");
