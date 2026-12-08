@@ -156,6 +156,11 @@ void vkShade::GuiManager::draw()
     ImGui::End();
 
     ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin("Settings###settings", &m_visible, panelFlags))
+        m_settingsPanel.render();
+    ImGui::End();
+
+    ImGui::SetNextWindowClass(&panelClass);
     if (ImGui::Begin("About###about", &m_visible, panelFlags))
         m_aboutPanel.render();
     ImGui::End();
@@ -271,6 +276,7 @@ void vkShade::GuiManager::setup_dockspace()
 
         ImGui::DockBuilderDockWindow("Effects###effects", dockLeft);
         ImGui::DockBuilderDockWindow("Logs###logs", dockLeft);
+        ImGui::DockBuilderDockWindow("Settings###settings", dockLeft);
         ImGui::DockBuilderDockWindow("About###about", dockLeft);
 
         ImGui::DockBuilderFinish(dockspaceId);

@@ -6,6 +6,7 @@
 #include "panels/about_panel.hpp"
 #include "panels/effects_panel.hpp"
 #include "panels/log_panel.hpp"
+#include "panels/settings_panel.hpp"
 
 namespace vkShade
 {
@@ -35,9 +36,10 @@ namespace vkShade
 
         bool m_visible {false};
 
-        EffectsPanel m_effectsPanel;
-        LogPanel     m_logPanel;
-        AboutPanel   m_aboutPanel;
+        EffectsPanel  m_effectsPanel;
+        LogPanel      m_logPanel;
+        SettingsPanel m_settingsPanel;
+        AboutPanel    m_aboutPanel;
 
         void draw();
         void draw_cursor();

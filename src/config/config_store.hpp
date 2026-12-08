@@ -22,7 +22,7 @@ namespace vkShade
             Preset,
         };
 
-        explicit ConfigStore(Type type);
+        ConfigStore(Type type, bool autosave = false);
 
         void clear();
         bool load(std::filesystem::path filePath);
@@ -74,6 +74,9 @@ namespace vkShade
                 auto parsed = m_parser.parse<NormalizedT>(newValue);
                 if (parsed)
                     m_observer.notify(section, key, *parsed);
+
+                if (m_autosave)
+                    this->save();
             }
         }
 
@@ -98,6 +101,7 @@ namespace vkShade
         std::filesystem::path m_currentFile;
         std::unordered_map<std::string, std::string> m_config;
 
+        bool m_autosave {false};
         std::unique_ptr<Platform::FileWatcher> m_watcher;
     };
 } // namespace vkShade

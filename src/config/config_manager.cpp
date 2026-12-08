@@ -1,12 +1,11 @@
 #include "config_manager.hpp"
 
 #include "core/logger.hpp"
-#include "platform/file_watcher.hpp"
 
 #include "config_globals.hpp"
 
 vkShade::ConfigManager::ConfigManager()
-    : m_config(ConfigStore(ConfigStore::Type::Config)),
+    : m_config(ConfigStore(ConfigStore::Type::Config, true)),
       m_internal(ConfigStore(ConfigStore::Type::Internal)),
       m_preset(ConfigStore(ConfigStore::Type::Preset))
 {
