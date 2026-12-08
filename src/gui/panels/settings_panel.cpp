@@ -39,6 +39,13 @@ void vkShade::SettingsPanel::draw_preferences_section()
 {
     if (ImGui::CollapsingHeader("Preferences", ImGuiTreeNodeFlags_DefaultOpen))
     {
+        bool presetAutosavePreference = m_config.get<bool>("Preferences", "PresetAutosave").value_or(false);
+        if (ImGui::Checkbox("Preset Autosave", &presetAutosavePreference))
+        {
+            m_config.set("Preferences", "PresetAutosave", presetAutosavePreference);
+        }
+        ImGui::SetItemTooltip("Automatically save the preset when it changes");
+
         bool useLastPresetPreference = m_config.get<bool>("Preferences", "UseLastPreset").value_or(false);
         if (ImGui::Checkbox("Use Last Preset", &useLastPresetPreference))
         {

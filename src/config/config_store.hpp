@@ -32,6 +32,8 @@ namespace vkShade
         bool has_file() const { return !m_currentFile.empty(); }
         std::filesystem::path get_path() const { return m_currentFile; }
 
+        void on_autosave_changed(const std::string& key, bool value) { m_autosave = value; }
+
         // Typed getter
         template<typename T>
         std::expected<T, ConfigError> get(const std::string& section, const std::string& key) const

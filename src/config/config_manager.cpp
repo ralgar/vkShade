@@ -9,6 +9,8 @@ vkShade::ConfigManager::ConfigManager()
       m_internal(ConfigStore(ConfigStore::Type::Internal)),
       m_preset(ConfigStore(ConfigStore::Type::Preset))
 {
+    m_config.on_changed("Preferences", "PresetAutosave").connect<&ConfigStore::on_autosave_changed>(&m_preset);
+
     load_config_file();
     load_preset_file();
 }
