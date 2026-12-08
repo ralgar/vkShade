@@ -2,6 +2,7 @@ libgui_source = [
   'panels/about_panel.cpp',
   'panels/effects_panel.cpp',
   'panels/log_panel.cpp',
+  'panels/settings_panel.cpp',
   'gui_manager.cpp',
 ]
 
