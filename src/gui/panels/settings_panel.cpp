@@ -23,6 +23,7 @@ void vkShade::SettingsPanel::draw_input_section()
             auto selected = std::string(magic_enum::enum_name<KeyCode>(static_cast<KeyCode>(toggleEffectsSelected)));
             m_config.set("Input", "ToggleEffects", selected);
         }
+        ImGui::SetItemTooltip("Key used to toggle effects on and off");
 
         auto toggleGuiString = m_config.get<std::string>("Input", "ToggleGui").value_or("");
         KeyCode toggleGuiEnum = magic_enum::enum_cast<KeyCode>(toggleGuiString).value_or(DEFAULT_KEY_GUI_TOGGLE);
@@ -32,6 +33,7 @@ void vkShade::SettingsPanel::draw_input_section()
             auto selected = std::string(magic_enum::enum_name<KeyCode>(static_cast<KeyCode>(toggleGuiSelected)));
             m_config.set("Input", "ToggleGui", selected);
         }
+        ImGui::SetItemTooltip("Key used to toggle GUI visibility");
     }
 }
 
@@ -51,6 +53,7 @@ void vkShade::SettingsPanel::draw_preferences_section()
         {
             m_config.set("Preferences", "UseLastPreset", useLastPresetPreference);
         }
+        ImGui::SetItemTooltip("Automatically load the last used preset on startup");
     }
 }
 
@@ -63,12 +66,14 @@ void vkShade::SettingsPanel::draw_reshade_section()
         {
             m_config.set("ReShade", "EffectSearchPaths", effectPaths);
         }
+        ImGui::SetItemTooltip("Directories to search for ReShade effect files (comma delimited)");
 
         std::string texturePaths = m_config.get<std::string>("ReShade", "TextureSearchPaths").value_or("");
         if (ImGui::InputText("Texture Search Paths", &texturePaths, ImGuiInputTextFlags_EnterReturnsTrue))
         {
             m_config.set("ReShade", "TextureSearchPaths", texturePaths);
         }
+        ImGui::SetItemTooltip("Directories to search for ReShade texture files (comma delimited)");
     }
 }
 
@@ -83,6 +88,7 @@ void vkShade::SettingsPanel::draw_ui_section()
         {
             m_config.set("UI", "FontSize", fontSize);
         }
+        ImGui::SetItemTooltip("Font size used by the GUI");
     }
 }
 
