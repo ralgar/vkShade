@@ -23,8 +23,8 @@ static int config_ini_handler(void* user, const char* section, const char* name,
     return 1;  // Success
 }
 
-vkShade::ConfigStore::ConfigStore(Type type)
-    : m_type(type)
+vkShade::ConfigStore::ConfigStore(Type type, bool autosave /*= false*/)
+    : m_type(type), m_autosave(autosave)
 {
     m_typeString = std::string(magic_enum::enum_name(m_type));
     std::transform(m_typeString.begin(), m_typeString.end(), m_typeString.begin(), ::tolower);
